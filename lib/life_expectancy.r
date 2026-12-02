@@ -24,6 +24,7 @@
 # - First age group width <= 15 years (0-4, 0-9, or 0-14)
 # - Open-ended terminal age group (80+, 85+, 90+)
 # - Complete age coverage (no gaps)
+# A closed final age bucket is not a valid substitute for an open-ended group.
 #
 # References:
 # - Chiang, C.L. (1984). The Life Table and Its Applications
@@ -250,6 +251,15 @@ calculate_e0 <- function(df, sex = "t", annualize = TRUE) {
   AgeInt <- age_info$intervals[ord]
   nMx <- nMx[ord]
 
+  # Chiang's table treats the last row as open-ended even when its label is a
+  # closed interval. Do not calculate e0 from an incomplete schedule such as
+  # 0-14, 15-64, 65-74, 75-84: that incorrectly makes 75-84 the terminal age
+  # group and can inflate Canada's 2024/25 flu-season estimate from 81.62 to
+  # 93.12 when the 85+ group was lost during source selection.
+  if (!is.na(AgeInt[length(AgeInt)])) {
+    return(NA_real_)
+  }
+
   # Skip if first age group is too broad for reliable LE calculation
   if (ages[1] == 0 && !is.na(AgeInt[1]) && AgeInt[1] > MAX_FIRST_AGE_GROUP_WIDTH) {
     return(NA_real_)
@@ -336,8 +346,10 @@ parse_age_groups_for_le <- function(age_groups) {
 #'   `le_unavailable_reason` is `NA_character_` when LE is computable, otherwise
 #'   a short machine-readable string explaining why LE is unavailable (e.g.
 #'   "first_age_group_too_broad" when the source's first age bucket is wider
-#'   than `MAX_FIRST_AGE_GROUP_WIDTH`). Frontends can read this column to
-#'   render an explanation instead of silently disabling the metric.
+#'   than `MAX_FIRST_AGE_GROUP_WIDTH`, or
+#'   "open_ended_terminal_age_group_required" when source selection dropped
+#'   the open-ended final bucket). Frontends can read this column to render an
+#'   explanation instead of silently disabling the metric.
 calculate_le_all_ages <- function(df, annualize = TRUE) {
   empty_result <- tibble(
     age_group = character(),
@@ -390,6 +402,17 @@ calculate_le_all_ages <- function(df, annualize = TRUE) {
       age_group = age_groups_sorted,
       le = NA_real_,
       le_unavailable_reason = "first_age_group_too_broad"
+    ))
+  }
+
+  # The life table always treats its final row as open-ended. If source
+  # selection removed that age group, returning an estimate would silently
+  # reinterpret the last closed bucket (for example 75-84) as 75+.
+  if (!is.na(AgeInt[length(AgeInt)])) {
+    return(tibble(
+      age_group = age_groups_sorted,
+      le = NA_real_,
+      le_unavailable_reason = "open_ended_terminal_age_group_required"
     ))
   }
 
