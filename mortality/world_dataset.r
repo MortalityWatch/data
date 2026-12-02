@@ -206,15 +206,20 @@ process_country <- function(df) {
   dd_age_monthly <- filter_by_priority(dd_age, priority_monthly, min_type_for_output["yearmonth"])
   dd_age_yearly <- filter_by_priority(dd_age, priority_yearly, min_type_for_output["year"])
 
-  # Recompute period-level LE from annual age-stratified mortality for the
-  # three aggregations whose default mean(le) is structurally wrong when the
-  # underlying LE source is sub-yearly (issue #17 also fixes #16).
-  # `dd_age_yearly` feeds the "year" aggregation; "fluseason" and "midyear"
-  # are aggregated from the monthly age data (mirroring summarize_data_all
-  # below at lines using dd_*_monthly for those types).
-  recomp_le_yearly    <- recompute_period_le(dd_age_yearly,  "year")
-  recomp_le_fluseason <- recompute_period_le(dd_age_monthly, "fluseason")
-  recomp_le_midyear   <- recompute_period_le(dd_age_monthly, "midyear")
+  # Recompute period-level LE from each source's own age schedule. The regular
+  # output filters above choose a source independently for every age group and
+  # can therefore splice incompatible schedules (e.g. HMD ages 0-84 with
+  # Statistics Canada's 85+). Preserve source boundaries for LE recomputation,
+  # while still resolving multiple resolutions within each source.
+  dd_age_yearly_by_source <- filter_by_source_priority(
+    dd_age, priority_yearly, min_type_for_output["year"]
+  )
+  dd_age_monthly_by_source <- filter_by_source_priority(
+    dd_age, priority_monthly, min_type_for_output["fluseason"]
+  )
+  recomp_le_yearly    <- recompute_period_le(dd_age_yearly_by_source, "year")
+  recomp_le_fluseason <- recompute_period_le(dd_age_monthly_by_source, "fluseason")
+  recomp_le_midyear   <- recompute_period_le(dd_age_monthly_by_source, "midyear")
 
   for (ag in unique(dd$age_group)) {
     print(paste0("Age Group: ", ag))

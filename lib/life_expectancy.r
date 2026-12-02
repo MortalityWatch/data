@@ -24,6 +24,7 @@
 # - First age group width <= 15 years (0-4, 0-9, or 0-14)
 # - Open-ended terminal age group (80+, 85+, 90+)
 # - Complete age coverage (no gaps)
+# A closed final age bucket is not a valid substitute for an open-ended group.
 #
 # References:
 # - Chiang, C.L. (1984). The Life Table and Its Applications
@@ -250,6 +251,13 @@ calculate_e0 <- function(df, sex = "t", annualize = TRUE) {
   AgeInt <- age_info$intervals[ord]
   nMx <- nMx[ord]
 
+  # e0 must start at birth and use a contiguous age schedule ending in an open
+  # interval. Chiang treats the last supplied row as open even when its label
+  # is a closed bucket, which can turn a missing 85+ row into an inflated e0.
+  if (!is.na(validate_le_age_schedule(ages, AgeInt, require_zero_start = TRUE))) {
+    return(NA_real_)
+  }
+
   # Skip if first age group is too broad for reliable LE calculation
   if (ages[1] == 0 && !is.na(AgeInt[1]) && AgeInt[1] > MAX_FIRST_AGE_GROUP_WIDTH) {
     return(NA_real_)
@@ -323,6 +331,29 @@ parse_age_groups_for_le <- function(age_groups) {
   list(ages = ages, intervals = intervals)
 }
 
+# Validate the intervals used by Chiang's abridged life table. Its final row
+# is always treated as open-ended, so the supplied schedule must have no gaps
+# or overlaps and must explicitly end in an open age group.
+validate_le_age_schedule <- function(ages, intervals, require_zero_start = TRUE) {
+  if (length(ages) < 2 || length(ages) != length(intervals)) {
+    return("incomplete_age_schedule")
+  }
+  if (require_zero_start && ages[1] != 0) {
+    return("age_schedule_must_start_at_zero")
+  }
+  if (anyNA(intervals[-length(intervals)])) {
+    return("open_ended_age_group_must_be_terminal")
+  }
+  if (!is.na(intervals[length(intervals)])) {
+    return("open_ended_terminal_age_group_required")
+  }
+  expected_next_age <- ages[-length(ages)] + intervals[-length(intervals)]
+  if (any(ages[-1] != expected_next_age)) {
+    return("age_schedule_has_gaps")
+  }
+  NA_character_
+}
+
 #' Calculate life expectancy at all ages from grouped mortality data
 #'
 #' This function calculates ex (remaining life expectancy) at each age
@@ -336,8 +367,9 @@ parse_age_groups_for_le <- function(age_groups) {
 #'   `le_unavailable_reason` is `NA_character_` when LE is computable, otherwise
 #'   a short machine-readable string explaining why LE is unavailable (e.g.
 #'   "first_age_group_too_broad" when the source's first age bucket is wider
-#'   than `MAX_FIRST_AGE_GROUP_WIDTH`). Frontends can read this column to
-#'   render an explanation instead of silently disabling the metric.
+#'   than `MAX_FIRST_AGE_GROUP_WIDTH`, or "incomplete_age_schedule" when its
+#'   age groups have gaps or no open-ended terminal bucket. Frontends can read
+#'   this column to render an explanation instead of silently disabling the metric.
 calculate_le_all_ages <- function(df, annualize = TRUE) {
   empty_result <- tibble(
     age_group = character(),
@@ -390,6 +422,16 @@ calculate_le_all_ages <- function(df, annualize = TRUE) {
       age_group = age_groups_sorted,
       le = NA_real_,
       le_unavailable_reason = "first_age_group_too_broad"
+    ))
+  }
+
+  # Remaining life expectancy may start above age zero, but still requires
+  # contiguous intervals ending in an open-ended terminal group.
+  if (!is.na(validate_le_age_schedule(ages, AgeInt, require_zero_start = FALSE))) {
+    return(tibble(
+      age_group = age_groups_sorted,
+      le = NA_real_,
+      le_unavailable_reason = "incomplete_age_schedule"
     ))
   }
 
