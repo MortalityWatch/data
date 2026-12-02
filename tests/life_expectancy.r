@@ -12,7 +12,14 @@ canada_hmd <- data.frame(
 
 canada_without_85_plus <- canada_hmd[1:4, ]
 stopifnot(is.na(calculate_e0(canada_without_85_plus, annualize = FALSE)))
-stopifnot(identical(calculate_e0(canada_hmd, annualize = FALSE), 81.62))
+expect_close <- function(actual, expected) {
+  stopifnot(isTRUE(all.equal(actual, expected, tolerance = 1e-8)))
+}
+expect_close(calculate_e0(canada_hmd, annualize = FALSE), 81.62)
+stopifnot(is.na(calculate_e0(canada_hmd[-1, ], annualize = FALSE)))
+
+canada_with_middle_gap <- canada_hmd[c(1, 2, 4, 5), ]
+stopifnot(is.na(calculate_e0(canada_with_middle_gap, annualize = FALSE)))
 
 incomplete_all_ages <- calculate_le_all_ages(
   canada_without_85_plus,
@@ -22,10 +29,17 @@ stopifnot(nrow(incomplete_all_ages) == 4)
 stopifnot(all(is.na(incomplete_all_ages$le)))
 stopifnot(all(
   incomplete_all_ages$le_unavailable_reason
-    == "open_ended_terminal_age_group_required"
+    == "incomplete_age_schedule"
 ))
 
 complete_all_ages <- calculate_le_all_ages(canada_hmd, annualize = FALSE)
-stopifnot(complete_all_ages$le[1] == 81.62)
+expect_close(complete_all_ages$le[1], 81.62)
+
+gapped_all_ages <- calculate_le_all_ages(
+  canada_with_middle_gap,
+  annualize = FALSE
+)
+stopifnot(all(is.na(gapped_all_ages$le)))
+stopifnot(all(gapped_all_ages$le_unavailable_reason == "incomplete_age_schedule"))
 
 cat("Life expectancy terminal-age regression checks passed.\n")

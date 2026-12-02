@@ -87,6 +87,20 @@ neighbour_median_excluding_self <- function(x, window) {
   }, numeric(1))
 }
 
+# Select the best resolution for each source independently. LE recomputation
+# needs an internally complete age schedule: the global source-priority filter
+# can otherwise replace only (for example) HMD's 85+ rows with a higher-priority
+# source, leaving HMD's four younger groups to be misread as a complete table.
+filter_by_source_priority <- function(data, priority_order, min_type = 1) {
+  data |>
+    filter(.data$type >= min_type) |>
+    group_by(.data$iso3c, .data$date, .data$age_group, .data$source,
+             .data$n_age_groups) |>
+    arrange(match(.data$type, priority_order)) |>
+    slice(1) |>
+    ungroup()
+}
+
 # Recompute period-level (yearly / fluseason / midyear) life expectancy from
 # annual age-stratified mortality, using calculate_e0() from lib/life_expectancy.r.
 #
@@ -129,27 +143,33 @@ recompute_period_le <- function(dd_age_input, type) {
       .groups = "drop"
     )
 
-  # Day-coverage per (iso3c, period, source): how many distinct days does this
-  # source contribute to the period? Used to skip sources with incomplete
-  # period coverage (e.g. CDC USA 2025 missing Feb after the anomaly filter
-  # would otherwise produce an under-estimated mortality rate / over-estimated
-  # LE if used for recomputation).
-  coverage <- dd |>
-    distinct(.data$iso3c, .data$period, .data$source, .data$type, .data$date) |>
-    group_by(.data$iso3c, .data$period, .data$source) |>
+  # Require each age group in a candidate life table to cover the full period.
+  # Counting distinct dates across a source lets younger groups mask a missing
+  # or partial terminal group, which biases mortality down and LE up.
+  age_group_coverage <- dd |>
+    distinct(.data$iso3c, .data$period, .data$source, .data$n_age_groups,
+             .data$age_group, .data$type, .data$date) |>
+    group_by(.data$iso3c, .data$period, .data$source, .data$n_age_groups,
+             .data$age_group) |>
     summarise(
-      coverage_days = n(),
       source_type = max(.data$type, na.rm = TRUE),
+      coverage_days = n(),
       .groups = "drop"
     )
 
-  coverage <- coverage |>
+  coverage <- age_group_coverage |>
     mutate(
       required_coverage_days = case_when(
         .env$type == "year" & .data$source_type == 3 ~ 357,
         TRUE ~ 365
       ),
       coverage_ratio = .data$coverage_days / .data$required_coverage_days
+    ) |>
+    group_by(.data$iso3c, .data$period, .data$source, .data$n_age_groups) |>
+    summarise(
+      source_type = max(.data$source_type),
+      coverage_ratio = min(.data$coverage_ratio),
+      .groups = "drop"
     )
 
   # Recompute LE per (iso3c, period, source, n_age_groups): sum daily deaths
@@ -167,7 +187,7 @@ recompute_period_le <- function(dd_age_input, type) {
     group_by(.data$iso3c, .data$period, .data$source, .data$n_age_groups) |>
     group_modify(~ tibble(le_recomputed = calculate_e0(.x, annualize = FALSE))) |>
     ungroup() |>
-    left_join(coverage, by = c("iso3c", "period", "source"))
+    left_join(coverage, by = c("iso3c", "period", "source", "n_age_groups"))
 
   # Pick the best per (iso3c, period): require >=90% day coverage of the
   # period (else mortality rate is biased low → LE biased high), prefer
